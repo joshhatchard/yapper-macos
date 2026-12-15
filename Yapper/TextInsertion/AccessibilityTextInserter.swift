@@ -1,4 +1,5 @@
 import ApplicationServices
+import Foundation
 
 /// Inserts text into the focused element of the target app.
 ///
@@ -41,11 +42,7 @@ final class AccessibilityTextInserter<AX: AccessibilityAPI>: TextInserting {
     /// running -> frontmost -> focused element -> not secure -> web content (paste) -> settable (else
     /// paste) -> set (unsupported: paste).
     func insert(_ text: String, into target: InsertionTarget) async throws(TextInsertionError) {
-        guard accessibility.isProcessTrusted() else { throw .accessibilityPermissionDenied }
-        guard workspace.isRunning(target.processIdentifier) else { throw .targetTerminated }
-        guard workspace.frontmostApplication()?.processIdentifier == target.processIdentifier else {
-            throw .targetNoLongerFocused
-        }
+        try validate(target)
 
         let element: AX.Element
         do {
@@ -76,6 +73,26 @@ final class AccessibilityTextInserter<AX: AccessibilityAPI>: TextInserting {
             try accessibility.setSelectedText(text, on: element)
         } catch {
             try await pasteIfFallbackAllowed(text, after: error)
+        }
+    }
+
+    /// Fails without side effects unless `target` is still running and frontmost. Order: trust ->
+    /// running -> frontmost -> not secure input, then a file paste (a file cannot be set through AX).
+    func insert(audioFileAt url: URL, into target: InsertionTarget) async throws(TextInsertionError) {
+        try validate(target)
+        guard !paster.isSecureInputActive else { throw .secureInputActive }
+        do {
+            try await paster.paste(fileAt: url)
+        } catch {
+            throw .insertionFailed
+        }
+    }
+
+    private func validate(_ target: InsertionTarget) throws(TextInsertionError) {
+        guard accessibility.isProcessTrusted() else { throw .accessibilityPermissionDenied }
+        guard workspace.isRunning(target.processIdentifier) else { throw .targetTerminated }
+        guard workspace.frontmostApplication()?.processIdentifier == target.processIdentifier else {
+            throw .targetNoLongerFocused
         }
     }
 

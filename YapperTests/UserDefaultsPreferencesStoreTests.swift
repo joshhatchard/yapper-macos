@@ -31,6 +31,76 @@ struct UserDefaultsPreferencesStoreTests {
         #expect(UserDefaultsPreferencesStore(defaults: defaults).load()?.transcriptMode == .notes)
     }
 
+    @Test("the output mode is saved and loads back", arguments: OutputMode.allCases)
+    func outputModeRoundTrip(mode: OutputMode) {
+        let preferences = AppPreferences(localeIdentifier: "en_AU", outputMode: mode)
+
+        UserDefaultsPreferencesStore(defaults: defaults).save(preferences)
+
+        #expect(UserDefaultsPreferencesStore(defaults: defaults).load()?.outputMode == mode)
+    }
+
+    @Test(
+        "the push-to-talk shortcut is saved and loads back",
+        arguments: [
+            PushToTalkShortcut.default, PushToTalkShortcut(modifiers: [.rightOption])!,
+            PushToTalkShortcut(modifiers: [.function], keys: [.n])!, PushToTalkShortcut(keys: [.f5])!,
+            PushToTalkShortcut(modifiers: [.control, .option], keys: [.space])!,
+            PushToTalkShortcut(modifiers: Set(ModifierKey.allCases), keys: [.a, .s])!,
+        ])
+    func shortcutRoundTrip(shortcut: PushToTalkShortcut) {
+        let preferences = AppPreferences(localeIdentifier: "en_AU", outputMode: .audio, pushToTalkShortcut: shortcut)
+
+        UserDefaultsPreferencesStore(defaults: defaults).save(preferences)
+
+        #expect(UserDefaultsPreferencesStore(defaults: defaults).load() == preferences)
+    }
+
+    @Test("a shortcut saved by the modifier-only build migrates transparently and saves in the new form")
+    func migratesModifierOnlyShortcut() throws {
+        let json = #"{"localeIdentifier":"en_GB","outputMode":"audio","pushToTalkShortcut":["control","option"]}"#
+        defaults.set(Data(json.utf8), forKey: UserDefaultsPreferencesStore.key)
+        let store = UserDefaultsPreferencesStore(defaults: defaults)
+
+        let loaded = try #require(store.load())
+        store.save(loaded)
+
+        let expected = PushToTalkShortcut(modifiers: [.control, .option])!
+        #expect(loaded == AppPreferences(localeIdentifier: "en_GB", outputMode: .audio, pushToTalkShortcut: expected))
+        let saved = try #require(defaults.data(forKey: UserDefaultsPreferencesStore.key))
+        #expect(String(decoding: saved, as: UTF8.self).contains(#""modifiers":["control","option"]"#))
+        #expect(store.load() == loaded)
+    }
+
+    @Test("a missing, invalid, or unreadable stored shortcut loads as fn + Shift without losing other settings")
+    func missingOrInvalidShortcutIsDefault() {
+        for json in [
+            #"{"localeIdentifier":"en_GB","outputMode":"audio"}"#,
+            #"{"localeIdentifier":"en_GB","outputMode":"audio","pushToTalkShortcut":[]}"#,
+            #"{"localeIdentifier":"en_GB","outputMode":"audio","pushToTalkShortcut":{"modifiers":[],"keys":[]}}"#,
+            #"{"localeIdentifier":"en_GB","outputMode":"audio","pushToTalkShortcut":["fn","hyper"]}"#,
+            #"{"localeIdentifier":"en_GB","outputMode":"audio","pushToTalkShortcut":"fn"}"#,
+        ] {
+            defaults.set(Data(json.utf8), forKey: UserDefaultsPreferencesStore.key)
+
+            #expect(
+                UserDefaultsPreferencesStore(defaults: defaults).load()
+                    == AppPreferences(localeIdentifier: "en_GB", outputMode: .audio, pushToTalkShortcut: .default))
+        }
+    }
+
+    @Test("preferences saved before output modes existed, or with an unknown one, load as Text")
+    func missingOrUnknownOutputModeIsText() {
+        for json in [
+            #"{"localeIdentifier":"en_GB","transcriptMode":"notes"}"#,
+            #"{"localeIdentifier":"en_GB","outputMode":"video"}"#,
+        ] {
+            defaults.set(Data(json.utf8), forKey: UserDefaultsPreferencesStore.key)
+
+            #expect(UserDefaultsPreferencesStore(defaults: defaults).load()?.outputMode == .text)
+        }
+    }
+
     @Test("preferences saved before modes existed load in Default mode")
     func missingModeIsDefault() {
         defaults.set(Data(#"{"localeIdentifier":"en_GB"}"#.utf8), forKey: UserDefaultsPreferencesStore.key)
@@ -66,7 +136,7 @@ extension UserDefaultsPreferencesStoreTests {
         #expect(UserDefaultsPreferencesStore(defaults: defaults).load() == AppPreferences(localeIdentifier: "en_GB"))
     }
 
-    @Test("preferences saved with the old Carbon shortcut still load their locale")
+    @Test("preferences saved with the old Carbon shortcut still load their locale, with fn + Shift")
     func loadsLegacyShortcutPreferences() {
         let json = #"{"shortcut":{"keyCode":49,"modifiers":6},"localeIdentifier":"en_AU"}"#
         defaults.set(Data(json.utf8), forKey: UserDefaultsPreferencesStore.key)

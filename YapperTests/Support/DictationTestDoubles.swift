@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 @testable import Yapper
 
@@ -109,7 +110,15 @@ final class FakeTextInserter: TextInserting {
     var insertError: TextInsertionError?
     var accessibility: PermissionStatus = .authorized
 
+    /// One delivery to the app, in the order it happened.
+    enum Delivery: Equatable {
+        case text(String)
+        case audio(URL)
+    }
+
     private(set) var insertions: [Insertion] = []
+    /// Every text and audio delivery in order, so tests can check "audio first, then text".
+    private(set) var deliveries: [Delivery] = []
     private(set) var permissionRequests = 0
 
     func accessibilityStatus() -> PermissionStatus { accessibility }
@@ -119,6 +128,43 @@ final class FakeTextInserter: TextInserting {
     func insert(_ text: String, into target: InsertionTarget) async throws(TextInsertionError) {
         if let insertError { throw insertError }
         insertions.append(Insertion(text: text, target: target))
+        deliveries.append(.text(text))
+    }
+
+    func insert(audioFileAt url: URL, into target: InsertionTarget) async throws(TextInsertionError) {
+        if let insertError { throw insertError }
+        deliveries.append(.audio(url))
+    }
+}
+
+/// Exporter double. Returns a fixed URL and records what it was asked to export.
+final class FakeAudioExporter: AudioExporting {
+    static let exportedURL = URL(fileURLWithPath: "/tmp/yapper-test-export.m4a")
+
+    struct State {
+        var result: Result<URL, AudioExportError> = .success(FakeAudioExporter.exportedURL)
+        var exported: [CapturedAudio] = []
+        var cleanups = 0
+    }
+
+    private let state = Mutex(State())
+
+    var result: Result<URL, AudioExportError> {
+        get { state.withLock { $0.result } }
+        set { state.withLock { $0.result = newValue } }
+    }
+    var exported: [CapturedAudio] { state.withLock { $0.exported } }
+    var cleanups: Int { state.withLock { $0.cleanups } }
+
+    func export(_ audio: CapturedAudio) async throws(AudioExportError) -> URL {
+        try state.withLock { state throws(AudioExportError) in
+            state.exported.append(audio)
+            return try state.result.get()
+        }
+    }
+
+    func removeExpiredExports() {
+        state.withLock { $0.cleanups += 1 }
     }
 }
 

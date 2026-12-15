@@ -3,7 +3,7 @@ import Testing
 
 @testable import Yapper
 
-/// AppComposition with in-memory fakes and the real `PushToTalkMonitor` over a fake modifier tap.
+/// AppComposition with in-memory fakes and the real `PushToTalkMonitor` over a fake key tap.
 @MainActor
 @Suite("AppComposition")
 struct AppCompositionTests {
@@ -11,7 +11,8 @@ struct AppCompositionTests {
     let transcriber = FakeTranscriber()
     let inserter = FakeTextInserter()
     let formatter = FakeFormatter()
-    let tap = FakeModifierTap()
+    let exporter = FakeAudioExporter()
+    let tap = FakeKeyTap()
     let inputMonitoring = FakeInputMonitoringAuthorization()
     let preferences = FakePreferencesStore()
     let stored = AppPreferences(localeIdentifier: "en_GB")
@@ -22,6 +23,7 @@ struct AppCompositionTests {
             transcriber: transcriber,
             textInserter: inserter,
             formatter: formatter,
+            audioExporter: exporter,
             shortcutMonitor: PushToTalkMonitor(tap: tap, authorization: inputMonitoring),
             preferences: preferences,
             fallbackLocale: Locale(identifier: "en_AU")
@@ -29,12 +31,12 @@ struct AppCompositionTests {
     }
 
     func holdFnShift() {
-        tap.modifiers(function: true, shift: false)
-        tap.modifiers(function: true, shift: true)
+        tap.hold([.function])
+        tap.hold([.function, .shift])
     }
 
     func letGo() {
-        tap.modifiers(function: false, shift: true)
+        tap.hold([.shift])
     }
 
     // MARK: Push-to-talk wiring
@@ -450,6 +452,301 @@ struct AppCompositionTests {
         #expect(composition.transcriptMode == .notes)
         #expect(composition.coordinator.mode == .notes)
         #expect(preferences.stored == AppPreferences(localeIdentifier: "en_GB", transcriptMode: .notes))
+    }
+
+    @Test("start applies the stored output mode and clears out expired audio exports")
+    func startAppliesOutputMode() async {
+        preferences.stored = AppPreferences(localeIdentifier: "en_GB", outputMode: .textAndAudio)
+        let composition = makeComposition()
+
+        await composition.start()
+
+        #expect(composition.outputMode == .textAndAudio)
+        #expect(composition.coordinator.outputMode == .textAndAudio)
+        #expect(exporter.cleanups == 1)
+    }
+
+    @Test("choosing an output mode applies it to the coordinator and saves it")
+    func selectOutputModePersists() async {
+        preferences.stored = stored
+        let composition = makeComposition()
+        await composition.start()
+
+        composition.selectOutputMode(.audio)
+
+        #expect(composition.outputMode == .audio)
+        #expect(composition.coordinator.outputMode == .audio)
+        #expect(preferences.stored == AppPreferences(localeIdentifier: "en_GB", outputMode: .audio))
+    }
+
+    // MARK: Push-to-talk shortcut
+
+    static let controlOption = PushToTalkShortcut(modifiers: [.control, .option])!
+    static let fnN = PushToTalkShortcut(modifiers: [.function], keys: [.n])!
+
+    @Test("start applies the stored shortcut to push-to-talk")
+    func startAppliesStoredShortcut() async {
+        preferences.stored = AppPreferences(localeIdentifier: "en_GB", pushToTalkShortcut: Self.controlOption)
+        let composition = makeComposition()
+        await composition.start()
+
+        holdFnShift()
+        tap.hold([])
+        tap.hold([.control, .option])
+        await yieldUntil { composition.coordinator.state == .recording }
+
+        #expect(composition.pushToTalkShortcut == Self.controlOption)
+        #expect(composition.coordinator.state == .recording)
+        #expect(capture.startCount == 1)
+    }
+
+    @Test("recording a valid chord commits it on release, saves it, and push-to-talk uses it")
+    func recordingCommitsAndSaves() async {
+        preferences.stored = stored
+        let composition = makeComposition()
+        await composition.start()
+
+        composition.beginShortcutRecording()
+        tap.hold([.control])
+        tap.hold([.control, .option])
+        #expect(composition.shortcutRecorder?.held == Self.controlOption.chord)
+        tap.hold([.option])
+        tap.hold([])
+
+        #expect(composition.shortcutRecorder == nil)
+        #expect(composition.pushToTalkShortcut == Self.controlOption)
+        #expect(preferences.stored == AppPreferences(localeIdentifier: "en_GB", pushToTalkShortcut: Self.controlOption))
+
+        tap.hold([.control, .option])
+        await yieldUntil { composition.coordinator.state == .recording }
+        #expect(composition.coordinator.state == .recording)
+    }
+
+    @Test("while recording, holding the current shortcut never starts dictation")
+    func recordingSuspendsPushToTalk() async {
+        let composition = makeComposition()
+        await composition.start()
+
+        composition.beginShortcutRecording()
+        holdFnShift()
+        for _ in 0..<20 { await Task.yield() }
+
+        #expect(capture.startCount == 0)
+        #expect(composition.coordinator.state == .idle)
+        #expect(composition.shortcutRecorder?.held == PushToTalkShortcut.default.chord)
+    }
+
+    @Test("recording fn + N commits it on the first release, and then fn + N dictates with N swallowed")
+    func recordingFnN() async {
+        preferences.stored = stored
+        let composition = makeComposition()
+        await composition.start()
+
+        composition.beginShortcutRecording()
+        tap.hold([.function])
+        #expect(tap.press(.n) == .consume)
+        #expect(composition.shortcutRecorder?.held == Self.fnN.chord)
+        #expect(tap.release(.n) == .consume)
+        tap.hold([])
+
+        #expect(composition.shortcutRecorder == nil)
+        #expect(composition.pushToTalkShortcut == Self.fnN)
+        #expect(preferences.stored?.pushToTalkShortcut == Self.fnN)
+
+        tap.hold([.function])
+        #expect(tap.press(.n) == .consume)
+        await yieldUntil { composition.coordinator.state == .recording }
+        #expect(composition.coordinator.state == .recording)
+    }
+
+    @Test("Esc cancels a recording and keeps the old shortcut")
+    func escapeCancelsRecording() async {
+        let composition = makeComposition()
+        await composition.start()
+        composition.beginShortcutRecording()
+        tap.hold([.control])
+
+        tap.press(.escape)
+        tap.release(.escape)
+        tap.hold([])
+
+        #expect(composition.shortcutRecorder == nil)
+        #expect(composition.pushToTalkShortcut == .default)
+        #expect(preferences.stored == nil)
+    }
+
+    @Test("cancelling keeps the old shortcut and push-to-talk works again")
+    func cancelKeepsOldShortcut() async {
+        let composition = makeComposition()
+        await composition.start()
+        composition.beginShortcutRecording()
+        tap.hold([.control, .option])
+
+        composition.cancelShortcutRecording()
+        tap.hold([])
+        holdFnShift()
+        await yieldUntil { composition.coordinator.state == .recording }
+
+        #expect(composition.shortcutRecorder == nil)
+        #expect(composition.pushToTalkShortcut == .default)
+        #expect(composition.coordinator.state == .recording)
+        #expect(preferences.stored == nil)
+    }
+
+    @Test("recording is not offered, and cannot begin, without a running tap")
+    func recordingNeedsInputMonitoring() async {
+        inputMonitoring.current = .denied
+        let composition = makeComposition()
+        await composition.start()
+
+        composition.beginShortcutRecording()
+
+        #expect(!composition.canChangeShortcut)
+        #expect(composition.shortcutRecorder == nil)
+    }
+
+    @Test("revoking Input Monitoring mid-recording ends the recording")
+    func revokeEndsRecording() async {
+        let composition = makeComposition()
+        await composition.start()
+        composition.beginShortcutRecording()
+
+        inputMonitoring.current = .denied
+        await composition.refreshStatus()
+
+        #expect(composition.shortcutRecorder == nil)
+    }
+
+    @Test("a tap macOS disables for good ends the recording")
+    func tapFailureEndsRecording() async {
+        let composition = makeComposition()
+        await composition.start()
+        composition.beginShortcutRecording()
+        tap.reenableSucceeds = false
+
+        tap.send(.disabled)
+
+        #expect(composition.shortcutRecorder == nil)
+        #expect(composition.shortcutError == .eventTapDisabled)
+    }
+
+    @Test("beginning to record while dictating finishes that dictation instead of leaving it stuck")
+    func recordingWhileHeldReleases() async {
+        let composition = makeComposition()
+        await composition.start()
+        holdFnShift()
+        await yieldUntil { composition.coordinator.state == .recording }
+
+        composition.beginShortcutRecording()
+        await yieldUntil { composition.coordinator.state == .completed }
+
+        #expect(composition.coordinator.state == .completed)
+        #expect(capture.stopCount == 1)
+    }
+
+    @Test("recording a new shortcut while the old one is held finishes that dictation, paired")
+    func newShortcutWhileHeldStaysPaired() async {
+        preferences.stored = AppPreferences(localeIdentifier: "en_GB", pushToTalkShortcut: Self.controlOption)
+        let composition = makeComposition()
+        await composition.start()
+        tap.hold([.control, .option])
+        await yieldUntil { composition.coordinator.state == .recording }
+
+        composition.beginShortcutRecording()
+        tap.press(.f5)
+        tap.release(.f5)
+        await yieldUntil { composition.coordinator.state == .completed }
+
+        // Control + Option were still down, so they are part of the recorded set.
+        #expect(composition.pushToTalkShortcut == PushToTalkShortcut(modifiers: [.control, .option], keys: [.f5]))
+        #expect(capture.startCount == 1)
+        #expect(capture.stopCount == 1)
+    }
+
+    // MARK: Swallowing the shortcut's keys (Accessibility)
+
+    @Test("with Accessibility the tap swallows the shortcut's keys")
+    func accessibilityConsumesKeys() async {
+        let composition = makeComposition()
+
+        await composition.start()
+
+        #expect(tap.mode == .filtering)
+        #expect(composition.consumesShortcutKeys)
+    }
+
+    @Test("without Accessibility the tap only listens, so fn + N also reaches the system")
+    func noAccessibilityListensOnly() async {
+        inserter.accessibility = .denied
+        preferences.stored = AppPreferences(localeIdentifier: "en_GB", pushToTalkShortcut: Self.fnN)
+        let composition = makeComposition()
+        await composition.start()
+
+        tap.hold([.function])
+
+        #expect(tap.press(.n) == .pass)
+        #expect(tap.startedModes == [.listenOnly])
+        #expect(composition.isPushToTalkActive)
+        #expect(!composition.consumesShortcutKeys)
+    }
+
+    @Test("granting Accessibility later reinstalls the tap as filtering once; revoking goes back")
+    func accessibilityChangeReinstallsTap() async {
+        inserter.accessibility = .denied
+        let composition = makeComposition()
+        await composition.start()
+
+        inserter.accessibility = .authorized
+        await composition.refreshStatus()
+        await composition.refreshStatus()
+
+        #expect(tap.startedModes == [.listenOnly, .filtering])
+        #expect(composition.consumesShortcutKeys)
+
+        inserter.accessibility = .denied
+        await composition.refreshStatus()
+
+        #expect(tap.startedModes == [.listenOnly, .filtering, .listenOnly])
+        #expect(!composition.consumesShortcutKeys)
+    }
+
+    @Test("a filtering tap macOS refuses falls back to listening, and refreshes do not retry it")
+    func refusedFilteringIsNotRetried() async {
+        tap.refusesFiltering = true
+        let composition = makeComposition()
+        await composition.start()
+
+        await composition.refreshStatus()
+
+        #expect(tap.startedModes == [.listenOnly])
+        #expect(tap.startAttempts == 2)
+        #expect(composition.isPushToTalkActive)
+        #expect(!composition.consumesShortcutKeys)
+    }
+
+    @Test("reinstalling the tap for an Accessibility change ends a recording in progress")
+    func accessibilityChangeEndsRecording() async {
+        inserter.accessibility = .denied
+        let composition = makeComposition()
+        await composition.start()
+        composition.beginShortcutRecording()
+
+        inserter.accessibility = .authorized
+        await composition.refreshStatus()
+
+        #expect(composition.shortcutRecorder == nil)
+        #expect(composition.canChangeShortcut)
+    }
+
+    @Test("stop ends a recording in progress")
+    func stopEndsRecording() async {
+        let composition = makeComposition()
+        await composition.start()
+        composition.beginShortcutRecording()
+
+        await composition.stop()
+
+        #expect(composition.shortcutRecorder == nil)
     }
 
     @Test("refreshing status reads whether on-device formatting is available")

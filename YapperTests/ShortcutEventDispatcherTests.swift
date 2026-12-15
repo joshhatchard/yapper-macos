@@ -57,7 +57,7 @@ struct ShortcutEventDispatcherTests {
     func makeCoordinator() -> DictationCoordinator {
         DictationCoordinator(
             audioCapture: capture, transcriber: transcriber, textInserter: inserter, formatter: FakeFormatter(),
-            locale: Locale(identifier: "en_US"))
+            audioExporter: FakeAudioExporter(), locale: Locale(identifier: "en_US"))
     }
 
     @Test("a release that arrives while the microphone is still starting finishes the session")

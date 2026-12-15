@@ -61,11 +61,17 @@ final class FakePaste: PasteAPI {
     var secureInputActive = false
     var error: PasteError?
     private(set) var pastes: [String] = []
+    private(set) var filePastes: [URL] = []
 
     var isSecureInputActive: Bool { secureInputActive }
 
     func paste(_ text: String) async throws(PasteError) {
         if let error { throw error }
         pastes.append(text)
+    }
+
+    func paste(fileAt url: URL) async throws(PasteError) {
+        if let error { throw error }
+        filePastes.append(url)
     }
 }

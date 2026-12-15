@@ -15,7 +15,7 @@ struct TranscriptModeCoordinatorTests {
     func makeCoordinator(mode: TranscriptMode, timeout: Duration = .seconds(10)) -> DictationCoordinator {
         let coordinator = DictationCoordinator(
             audioCapture: capture, transcriber: transcriber, textInserter: inserter, formatter: formatter,
-            locale: Locale(identifier: "en_US"), formattingTimeout: timeout)
+            audioExporter: FakeAudioExporter(), locale: Locale(identifier: "en_US"), formattingTimeout: timeout)
         coordinator.mode = mode
         return coordinator
     }

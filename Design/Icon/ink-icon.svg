@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Yapper app icon, "Ink" variant. Full mark: four sound bars + text cursor.
+     Geometry and colours are from the brand kit "App icons" page (02 "Wave to cursor").
+     Tile follows the macOS icon grid: 824 pt tile centred on a 1024 canvas, corner radius 23% (190). -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <rect x="100" y="100" width="824" height="824" rx="190" fill="#0A0A0A"/>
+  <!-- Mark is 48 units wide in the brand kit (x -3...45); scale 11 makes it 64% of the tile, centred. -->
+  <g transform="translate(281 248) scale(11)">
+    <g fill="#FFFFFF">
+      <rect x="3" y="19" width="4" height="10" rx="2"/>
+      <rect x="10" y="13" width="4" height="22" rx="2"/>
+      <rect x="17" y="17" width="4" height="14" rx="2"/>
+      <rect x="24" y="21" width="4" height="6" rx="2"/>
+    </g>
+    <rect x="35" y="8" width="4" height="32" rx="2" fill="#60A5FA"/>
+  </g>
+</svg>

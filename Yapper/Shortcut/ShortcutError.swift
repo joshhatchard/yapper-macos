@@ -1,5 +1,5 @@
 enum ShortcutError: Error, Equatable, Sendable {
-    /// Input Monitoring is not granted, so the fn + Shift tap was not installed.
+    /// Input Monitoring is not granted, so the push-to-talk tap was not installed.
     case permissionDenied
     /// macOS refused to create the event tap (`CGEventTapCreate` returned nil).
     case eventTapUnavailable

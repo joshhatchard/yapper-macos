@@ -14,7 +14,7 @@ final class ShortcutEventDispatcher {
         self.handler = handler
     }
 
-    /// Queues `event`. Matches the `onEvent` signature of `ShortcutMonitoring.register`.
+    /// Queues `event`. Matches the `onEvent` signature of `ShortcutMonitoring.start`.
     func enqueue(_ event: ShortcutEvent) {
         if event == .released, pending.last == .pressed {
             pending.removeLast()

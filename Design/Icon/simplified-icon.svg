@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Yapper app icon, "Ink" variant, simplified mark for 16 and 32 pt slots: two bars + cursor, thicker strokes.
+     Same tile as ink-icon.svg. The brand kit draws this mark at 69% of the tile (22 of 32 px). -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <rect x="100" y="100" width="824" height="824" rx="190" fill="#0A0A0A"/>
+  <!-- Mark box is 48 units wide (x -2...46); scale 11.8 makes it 69% of the tile, centred. -->
+  <g transform="translate(252.4 228.8) scale(11.8)">
+    <g fill="#FFFFFF">
+      <rect x="6" y="14" width="6" height="20" rx="3"/>
+      <rect x="16" y="19" width="6" height="10" rx="3"/>
+    </g>
+    <rect x="32" y="8" width="6" height="32" rx="3" fill="#60A5FA"/>
+  </g>
+</svg>

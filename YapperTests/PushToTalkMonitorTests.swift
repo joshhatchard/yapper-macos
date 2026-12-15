@@ -5,17 +5,21 @@ import Testing
 @MainActor
 @Suite("PushToTalkMonitor")
 struct PushToTalkMonitorTests {
-    let tap = FakeModifierTap()
+    let tap = FakeKeyTap()
     let authorization = FakeInputMonitoringAuthorization()
     let recorder = ShortcutEventRecorder()
     let monitor: PushToTalkMonitor
+
+    static let controlOption = PushToTalkShortcut(modifiers: [.control, .option])!
+    static let fnN = PushToTalkShortcut(modifiers: [.function], keys: [.n])!
+    static let f5 = PushToTalkShortcut(keys: [.f5])!
 
     init() {
         monitor = PushToTalkMonitor(tap: tap, authorization: authorization)
     }
 
-    func start() throws {
-        try monitor.start(onEvent: recorder.record, onFailure: recorder.recordFailure)
+    func start(consumingKeys: Bool = true) throws {
+        try monitor.start(consumingKeys: consumingKeys, onEvent: recorder.record, onFailure: recorder.recordFailure)
     }
 
     // MARK: Permission
@@ -27,7 +31,7 @@ struct PushToTalkMonitorTests {
         authorization.current = status
 
         #expect(throws: ShortcutError.permissionDenied) { try start() }
-        #expect(tap.startCount == 0)
+        #expect(tap.startAttempts == 0)
         #expect(!monitor.isRunning)
         #expect(authorization.requestCount == 0)
     }
@@ -47,7 +51,37 @@ struct PushToTalkMonitorTests {
 
         #expect(monitor.requestPermission() == .authorized)
         #expect(authorization.requestCount == 1)
-        #expect(tap.startCount == 0)
+        #expect(tap.startAttempts == 0)
+    }
+
+    // MARK: Tap mode
+
+    @Test("consuming keys installs a filtering tap")
+    func filteringTap() throws {
+        try start(consumingKeys: true)
+
+        #expect(tap.mode == .filtering)
+        #expect(monitor.consumesKeys)
+    }
+
+    @Test("without consuming keys (no Accessibility) the tap only listens")
+    func listenOnlyTap() throws {
+        try start(consumingKeys: false)
+
+        #expect(tap.startedModes == [.listenOnly])
+        #expect(!monitor.consumesKeys)
+    }
+
+    @Test("a filtering tap macOS refuses falls back to listen-only")
+    func filteringRefusedFallsBack() throws {
+        tap.refusesFiltering = true
+
+        try start(consumingKeys: true)
+
+        #expect(tap.startAttempts == 2)
+        #expect(tap.startedModes == [.listenOnly])
+        #expect(monitor.isRunning)
+        #expect(!monitor.consumesKeys)
     }
 
     // MARK: Events
@@ -56,27 +90,263 @@ struct PushToTalkMonitorTests {
     func forwardsGesture() throws {
         try start()
 
-        tap.modifiers(function: true, shift: false)
-        tap.modifiers(function: true, shift: true)
-        tap.modifiers(function: false, shift: true)
+        tap.hold([.function])
+        tap.hold([.function, .shift])
+        tap.hold([.shift])
 
         #expect(monitor.isRunning)
-        #expect(tap.startCount == 1)
         #expect(recorder.events == [.pressed, .released])
     }
 
-    @Test("shift first, then fn, with other modifier changes while held, still presses once")
+    @Test("Shift first, then fn, with Command pressed and released while held, still presses once")
     func otherModifiersDoNotDuplicate() throws {
         try start()
 
-        tap.modifiers(function: false, shift: true)
-        tap.modifiers(function: true, shift: true)
-        tap.modifiers(function: true, shift: true)  // e.g. command pressed while holding
-        tap.modifiers(function: true, shift: true)  // command released
-        tap.modifiers(function: true, shift: false)
-        tap.modifiers(function: false, shift: false)
+        tap.hold([.shift])
+        tap.hold([.function, .shift])
+        tap.hold([.function, .shift, .command])
+        tap.hold([.function, .shift])
+        tap.hold([.function])
+        tap.hold([])
 
         #expect(recorder.events == [.pressed, .released])
+    }
+
+    // MARK: Swallowing the shortcut's keys
+
+    @Test("fn + N swallows N's down, repeats and up, so the system never sees fn + N")
+    func fnNIsSwallowed() throws {
+        monitor.setShortcut(Self.fnN)
+        try start()
+
+        #expect(tap.hold([.function]) == .pass)
+        #expect(tap.press(.n) == .consume)
+        #expect(tap.repeatKey(.n) == .consume)
+        #expect(tap.release(.n) == .consume)
+        #expect(tap.hold([]) == .pass)
+        #expect(recorder.events == [.pressed, .released])
+    }
+
+    @Test("other keys typed while fn + N is held pass through")
+    func otherKeysPassWhileHeld() throws {
+        monitor.setShortcut(Self.fnN)
+        try start()
+        tap.hold([.function])
+        tap.press(.n)
+
+        #expect(tap.press(.j) == .pass)
+        #expect(tap.release(.j) == .pass)
+        #expect(recorder.events == [.pressed])
+    }
+
+    @Test("N without fn, or with fn and Shift, is not the shortcut and passes")
+    func nonMatchingNPasses() throws {
+        monitor.setShortcut(Self.fnN)
+        try start()
+
+        #expect(tap.press(.n) == .pass)
+        #expect(tap.release(.n) == .pass)
+        tap.hold([.function, .shift])
+        #expect(tap.press(.n) == .pass)
+        #expect(tap.release(.n) == .pass)
+        #expect(recorder.events.isEmpty)
+    }
+
+    @Test("a single key shortcut presses, swallows itself, and releases")
+    func singleKey() throws {
+        monitor.setShortcut(Self.f5)
+        try start()
+
+        #expect(tap.press(.f5) == .consume)
+        #expect(tap.release(.f5) == .consume)
+        #expect(recorder.events == [.pressed, .released])
+    }
+
+    @Test("a modifier-only shortcut never swallows anything")
+    func modifierOnlyPasses() throws {
+        try start()
+
+        #expect(tap.hold([.function, .shift]) == .pass)
+        #expect(tap.press(.leftArrow) == .pass)
+        #expect(tap.release(.leftArrow) == .pass)
+        #expect(recorder.events == [.pressed])
+    }
+
+    @Test("releasing fn first still swallows N's later repeats and key-up")
+    func releaseModifierFirst() throws {
+        monitor.setShortcut(Self.fnN)
+        try start()
+        tap.hold([.function])
+        tap.press(.n)
+
+        tap.hold([])
+
+        #expect(tap.repeatKey(.n) == .consume)
+        #expect(tap.release(.n) == .consume)
+        #expect(recorder.events == [.pressed, .released])
+    }
+
+    // MARK: Changing the shortcut
+
+    @Test("after a change only the new shortcut presses")
+    func changedShortcutMatches() throws {
+        try start()
+        monitor.setShortcut(Self.controlOption)
+
+        tap.hold([.function, .shift])
+        tap.hold([])
+        tap.hold([.control, .option])
+        tap.hold([.option])
+
+        #expect(recorder.events == [.pressed, .released])
+    }
+
+    @Test("a change set before start applies once running")
+    func changeBeforeStart() throws {
+        monitor.setShortcut(Self.controlOption)
+        try start()
+
+        tap.hold([.control, .option])
+
+        #expect(recorder.events == [.pressed])
+    }
+
+    @Test("a change while held releases the old press once, and the old keys never release it again")
+    func changeWhileHeldStaysPaired() throws {
+        try start()
+        tap.hold([.function, .shift])
+
+        monitor.setShortcut(Self.controlOption)
+        tap.hold([.function])
+        tap.hold([])
+        tap.hold([.control, .option])
+        tap.hold([])
+        monitor.stop()
+
+        #expect(recorder.events == [.pressed, .released, .pressed, .released])
+    }
+
+    @Test("a change mid-hold of fn + N releases once and still swallows N's key-up, but not the next N")
+    func changeMidHoldKeepsKeystrokePaired() throws {
+        monitor.setShortcut(Self.fnN)
+        try start()
+        tap.hold([.function])
+        tap.press(.n)
+
+        monitor.setShortcut(Self.f5)
+
+        #expect(tap.release(.n) == .consume)
+        #expect(tap.press(.n) == .pass)
+        #expect(tap.release(.n) == .pass)
+        #expect(recorder.events == [.pressed, .released])
+    }
+
+    @Test("a change while held to a shortcut that is also held does not press until formed again")
+    func changeToHeldShortcut() throws {
+        try start()
+        tap.hold([.function, .shift])
+
+        monitor.setShortcut(PushToTalkShortcut(modifiers: [.function])!)
+        tap.hold([.function, .shift, .command])
+        tap.hold([.function])
+
+        #expect(recorder.events == [.pressed, .released, .pressed])
+    }
+
+    // MARK: Capture (recording a new shortcut)
+
+    @Test("capturing hands held keys to the recorder, swallows them, and never presses")
+    func captureSuspendsPushToTalk() throws {
+        monitor.setShortcut(Self.fnN)
+        try start()
+
+        #expect(monitor.beginCapture(onInput: recorder.recordCapture))
+        tap.hold([.function])
+        #expect(tap.press(.n) == .consume)
+        #expect(tap.repeatKey(.n) == .consume)
+        #expect(tap.release(.n) == .consume)
+
+        #expect(
+            recorder.captured == [
+                .held(KeyChord(modifiers: [.function])), .held(KeyChord(modifiers: [.function], keys: [.n])),
+                .held(KeyChord(modifiers: [.function])),
+            ])
+        #expect(recorder.events.isEmpty)
+    }
+
+    @Test("Esc during a capture is reported as cancel, swallowed, and never recorded")
+    func captureEscape() throws {
+        try start()
+        _ = monitor.beginCapture(onInput: recorder.recordCapture)
+
+        #expect(tap.press(.escape) == .consume)
+
+        #expect(recorder.captured == [.escape])
+    }
+
+    @Test("keys still down when a capture ends keep their key-ups swallowed")
+    func keyUpAfterCaptureEnds() throws {
+        try start()
+        _ = monitor.beginCapture { _ in }
+        tap.press(.k)
+
+        monitor.endCapture()
+
+        #expect(tap.release(.k) == .consume)
+    }
+
+    @Test("beginning a capture while held releases the press first")
+    func captureWhileHeldReleases() throws {
+        try start()
+        tap.hold([.function, .shift])
+
+        _ = monitor.beginCapture { _ in }
+        tap.hold([])
+
+        #expect(recorder.events == [.pressed, .released])
+    }
+
+    @Test("after the capture ends, push-to-talk works again")
+    func endCaptureResumes() throws {
+        try start()
+        _ = monitor.beginCapture { _ in }
+        tap.hold([.function, .shift])
+        tap.hold([])
+
+        monitor.endCapture()
+        tap.hold([.function, .shift])
+
+        #expect(recorder.events == [.pressed])
+    }
+
+    @Test("capture is refused while the monitor is not running")
+    func captureNeedsRunningMonitor() {
+        #expect(!monitor.beginCapture { _ in })
+    }
+
+    @Test("stop ends a capture, so a restart goes back to push-to-talk")
+    func stopEndsCapture() throws {
+        try start()
+        _ = monitor.beginCapture(onInput: recorder.recordCapture)
+
+        monitor.stop()
+        try start()
+        tap.hold([.function, .shift])
+
+        #expect(recorder.captured.isEmpty)
+        #expect(recorder.events == [.pressed])
+    }
+
+    @Test("a tap re-enabled during capture resyncs the recorder, not the gesture")
+    func disabledDuringCapture() throws {
+        try start()
+        _ = monitor.beginCapture(onInput: recorder.recordCapture)
+        tap.current = KeyChord(modifiers: [.function, .shift])
+
+        tap.send(.disabled)
+
+        #expect(recorder.captured == [.held(KeyChord(modifiers: [.function, .shift]))])
+        #expect(recorder.events.isEmpty)
     }
 
     // MARK: Lifecycle
@@ -86,21 +356,22 @@ struct PushToTalkMonitorTests {
         try start()
 
         monitor.stop()
-        tap.modifiers(function: true, shift: true)
+        tap.hold([.function, .shift])
 
         #expect(tap.stopCount == 1)
         #expect(!tap.isInstalled)
         #expect(!monitor.isRunning)
+        #expect(!monitor.consumesKeys)
         #expect(recorder.events.isEmpty)
     }
 
     @Test("stop while held emits the missing release once")
     func stopWhileHeldReleases() throws {
         try start()
-        tap.modifiers(function: true, shift: true)
+        tap.hold([.function, .shift])
 
         monitor.stop()
-        tap.modifiers(function: false, shift: false)
+        tap.hold([])
 
         #expect(recorder.events == [.pressed, .released])
     }
@@ -125,15 +396,15 @@ struct PushToTalkMonitorTests {
     @Test("starting again replaces the tap, releasing a held press and ignoring the old callback")
     func restartReplaces() throws {
         try start()
-        tap.modifiers(function: true, shift: true)
+        tap.hold([.function, .shift])
         let stale = tap.handler
 
-        try start()
-        stale?(.modifiersChanged(ModifierSnapshot(function: false, shift: false)))
-        tap.modifiers(function: true, shift: true)
+        try start(consumingKeys: false)
+        #expect(stale?(.key(.modifiersChanged([]))) == .pass)
+        tap.hold([.function, .shift])
 
         #expect(tap.stopCount == 1)
-        #expect(tap.startCount == 2)
+        #expect(tap.startedModes == [.filtering, .listenOnly])
         #expect(recorder.events == [.pressed, .released, .pressed])
     }
 
@@ -141,37 +412,44 @@ struct PushToTalkMonitorTests {
 
     @Test("a disabled tap is re-enabled and a hold that is still down stays pressed")
     func disabledWhileStillHeld() throws {
+        monitor.setShortcut(Self.fnN)
         try start()
-        tap.modifiers(function: true, shift: true)
+        tap.hold([.function])
+        tap.press(.n)
 
         tap.send(.disabled)
 
         #expect(tap.reenableCount == 1)
+        #expect(tap.queriedKeys == [[.n]])
         #expect(monitor.isRunning)
         #expect(recorder.events == [.pressed])
-        #expect(recorder.failures.isEmpty)
+        #expect(tap.release(.n) == .consume)
     }
 
-    @Test("a key let go while the tap was disabled releases once after re-enabling")
+    @Test("a key let go while the tap was disabled releases once, and its next keystroke passes whole")
     func disabledMissedRelease() throws {
+        monitor.setShortcut(Self.fnN)
         try start()
-        tap.modifiers(function: true, shift: true)
-        tap.current = ModifierSnapshot(function: true, shift: false)
+        tap.hold([.function])
+        tap.press(.n)
+        tap.current.keys = []  // N went up while the tap was off: no keyUp arrives
 
-        tap.send(.disabled)  // no further flagsChanged arrives: the release happened while the tap was off
+        tap.send(.disabled)
 
-        #expect(tap.reenableCount == 1)
         #expect(recorder.events == [.pressed, .released])
+        tap.hold([])
+        #expect(tap.press(.n) == .pass)
+        #expect(tap.release(.n) == .pass)
     }
 
     @Test("if the tap cannot be re-enabled, the hold is released, the tap removed, and the failure reported")
     func reenableFailure() throws {
         try start()
-        tap.modifiers(function: true, shift: true)
+        tap.hold([.function, .shift])
         tap.reenableSucceeds = false
 
         tap.send(.disabled)
-        tap.modifiers(function: true, shift: true)
+        tap.hold([.function, .shift])
 
         #expect(recorder.events == [.pressed, .released])
         #expect(recorder.failures == [.eventTapDisabled])

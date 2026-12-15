@@ -13,11 +13,16 @@ struct YapperApp: App {
                     .padding()
             }
         } label: {
-            Image(systemName: StatusPresentation.symbol(for: appDelegate.composition?.coordinator.state ?? .idle))
+            MenuBarIconView(icon: StatusPresentation.icon(for: appDelegate.composition?.coordinator.state ?? .idle))
         }
         .menuBarExtraStyle(.window)
         Settings {
-            SettingsView()
+            if let composition = appDelegate.composition {
+                SettingsView(app: composition)
+            } else {
+                Text(verbatim: "Yapper test host")
+                    .padding()
+            }
         }
     }
 }

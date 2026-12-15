@@ -8,8 +8,9 @@ extension AppComposition {
             textInserter: AccessibilityTextInserter(
                 accessibility: SystemAccessibility(), workspace: SystemWorkspace(), paste: SystemPaste()),
             formatter: FoundationModelsFormatter(),
+            audioExporter: AACAudioExporter(),
             shortcutMonitor: PushToTalkMonitor(
-                tap: CoreGraphicsModifierTap(), authorization: SystemInputMonitoringAuthorization()),
+                tap: CoreGraphicsKeyTap(), authorization: SystemInputMonitoringAuthorization()),
             preferences: UserDefaultsPreferencesStore()
         )
     }

@@ -12,4 +12,8 @@ CODE_SIGN_STYLE = Manual
 CODE_SIGN_IDENTITY = -
 DEVELOPMENT_TEAM =
 
+// Appended to the app's bundle id. Empty for real builds; `make test` passes ".tests" so the
+// hosted test copy gets its own TCC identity and never collides with the signed dev app.
+YAPPER_BUNDLE_ID_SUFFIX =
+
 #include? "Signing.local.xcconfig"

@@ -8,6 +8,8 @@ enum DictationState: Equatable, Sendable {
     case completed
     /// Inserted the raw transcript because formatting was unavailable or failed.
     case completedUnformatted(FormattingError)
+    /// Audio output was requested but the recording could not be exported, so only the transcript was inserted.
+    case completedTextOnly(AudioExportError)
     case failed(DictationFailure)
     case cancelled
 }
@@ -18,7 +20,7 @@ extension DictationState {
         switch self {
         case .recording, .transcribing, .formatting:
             true
-        case .idle, .completed, .completedUnformatted, .failed, .cancelled:
+        case .idle, .completed, .completedUnformatted, .completedTextOnly, .failed, .cancelled:
             false
         }
     }

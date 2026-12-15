@@ -103,6 +103,64 @@ struct AccessibilityTextInserterTests {
         #expect(accessibility.setCalls.isEmpty)
     }
 
+    // MARK: Audio files
+
+    let audioFile = URL(fileURLWithPath: "/tmp/Yapper dictation.m4a")
+
+    @Test("an audio file is pasted without touching AX text insertion")
+    func audioFileIsPasted() async throws {
+        accessibility.focus(7, in: .sample)
+
+        try await makeInserter().insert(audioFileAt: audioFile, into: .sample)
+
+        #expect(paste.filePastes == [audioFile])
+        #expect(paste.pastes.isEmpty)
+        #expect(accessibility.setCalls.isEmpty)
+    }
+
+    @Test("an audio file is not pasted without Accessibility trust")
+    func audioFileNeedsTrust() async {
+        accessibility.trusted = false
+
+        await #expect(throws: TextInsertionError.accessibilityPermissionDenied) {
+            try await makeInserter().insert(audioFileAt: audioFile, into: .sample)
+        }
+        #expect(paste.filePastes.isEmpty)
+    }
+
+    @Test("an audio file is not pasted if the target quit or lost focus")
+    func audioFileNeedsFocusedTarget() async {
+        workspace.frontmost = .other
+        await #expect(throws: TextInsertionError.targetNoLongerFocused) {
+            try await makeInserter().insert(audioFileAt: audioFile, into: .sample)
+        }
+
+        workspace.running = []
+        await #expect(throws: TextInsertionError.targetTerminated) {
+            try await makeInserter().insert(audioFileAt: audioFile, into: .sample)
+        }
+        #expect(paste.filePastes.isEmpty)
+    }
+
+    @Test("an audio file is refused while Secure Input is on")
+    func audioFileRefusedDuringSecureInput() async {
+        paste.secureInputActive = true
+
+        await #expect(throws: TextInsertionError.secureInputActive) {
+            try await makeInserter().insert(audioFileAt: audioFile, into: .sample)
+        }
+        #expect(paste.filePastes.isEmpty)
+    }
+
+    @Test("a failed file paste is reported as an insertion failure")
+    func audioFilePasteFailure() async {
+        paste.error = .keystrokeFailed
+
+        await #expect(throws: TextInsertionError.insertionFailed) {
+            try await makeInserter().insert(audioFileAt: audioFile, into: .sample)
+        }
+    }
+
     @Test("a focused element that does not accept AX text is pasted into instead")
     func notSettableFallsBackToPaste() async throws {
         accessibility.focus(7, in: .sample)

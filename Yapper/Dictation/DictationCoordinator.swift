@@ -10,13 +10,17 @@ final class DictationCoordinator {
     var locale: Locale
     /// Applied to sessions that start after it changes.
     var mode: TranscriptMode = .standard
+    /// What is delivered to the target app. Applied to sessions that start after it changes.
+    var outputMode: OutputMode = .text
 
     @ObservationIgnored private let audioCapture: any AudioCapturing
     @ObservationIgnored private let transcriber: any SpeechTranscribing
     @ObservationIgnored private let textInserter: any TextInserting
     @ObservationIgnored private let formatter: any TranscriptFormatting
+    @ObservationIgnored private let delivery: OutputDelivery
     @ObservationIgnored private var target: InsertionTarget?
     @ObservationIgnored private var sessionMode: TranscriptMode = .standard
+    @ObservationIgnored private var sessionOutputMode: OutputMode = .text
     /// After this, formatting is cancelled and the raw transcript is inserted.
     @ObservationIgnored private let formattingTimeout: Duration
 
@@ -25,6 +29,7 @@ final class DictationCoordinator {
         transcriber: any SpeechTranscribing,
         textInserter: any TextInserting,
         formatter: any TranscriptFormatting,
+        audioExporter: any AudioExporting,
         locale: Locale,
         formattingTimeout: Duration = .seconds(10)
     ) {
@@ -32,6 +37,7 @@ final class DictationCoordinator {
         self.transcriber = transcriber
         self.textInserter = textInserter
         self.formatter = formatter
+        self.delivery = OutputDelivery(textInserter: textInserter, audioExporter: audioExporter)
         self.formattingTimeout = formattingTimeout
         self.locale = locale
     }
@@ -67,11 +73,13 @@ final class DictationCoordinator {
         }
         target = currentTarget
         sessionMode = mode
+        sessionOutputMode = outputMode
         state = .recording
     }
 
     /// Stops recording, transcribes on-device, formats it for the session's mode (on-device; on failure
-    /// the raw transcript is used so nothing said is lost), and inserts it.
+    /// the raw transcript is used so nothing said is lost), and delivers it as the session's output mode.
+    /// Audio-only sessions skip formatting, since the text is only used if the audio export fails.
     func finish() async {
         guard state == .recording, let target else { return }
         let audio: CapturedAudio
@@ -103,7 +111,7 @@ final class DictationCoordinator {
 
         var text = transcript.text
         var formattingError: FormattingError?
-        if sessionMode != .standard {
+        if sessionMode != .standard && sessionOutputMode.includesText {
             state = .formatting
             switch await formatWithinTimeLimit(transcript.text, as: sessionMode) {
             case .success(let formatted): text = formatted
@@ -112,11 +120,13 @@ final class DictationCoordinator {
             guard state == .formatting else { return nil }
         }
 
+        let outcome: OutputDelivery.Outcome
         do {
-            try await textInserter.insert(text, into: target)
+            outcome = try await delivery.deliver(text: text, audio: audio, mode: sessionOutputMode, to: target)
         } catch {
             return .failed(.textInsertion(error))
         }
+        if case .textOnly(let exportError) = outcome { return .completedTextOnly(exportError) }
         return formattingError.map(DictationState.completedUnformatted) ?? .completed
     }
 

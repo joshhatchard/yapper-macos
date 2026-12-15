@@ -82,6 +82,51 @@ struct SystemPasteTests {
         #expect(pasteboard.string(forType: .string) == "copied meanwhile")
     }
 
+    @Test("a pasted file is on the pasteboard as a file URL, marked transient, when Cmd-V is sent")
+    func fileIsOnPasteboardDuringKeystroke() async throws {
+        let file = URL(fileURLWithPath: "/tmp/Yapper dictation 2026-12-01 14-03-22.m4a")
+        let board = pasteboard
+        nonisolated(unsafe) var seen: [URL] = []
+        nonisolated(unsafe) var markers: [Bool] = []
+        let paste = SystemPaste(
+            pasteboard: board,
+            restoreDelay: .zero,
+            postKeystroke: { () throws(PasteError) in
+                seen = (board.readObjects(forClasses: [NSURL.self]) as? [URL]) ?? []
+                markers.append(board.types?.contains(SystemPaste.transientType) ?? false)
+            },
+            isSecureInputActive: { false })
+
+        try await paste.paste(fileAt: file)
+
+        #expect(seen == [file])
+        #expect(markers == [true])
+    }
+
+    @Test("the clipboard is restored after a file paste")
+    func fileRestoresClipboard() async throws {
+        pasteboard.clearContents()
+        pasteboard.setString("original", forType: .string)
+
+        try await makePaste(KeystrokeProbe()).paste(fileAt: URL(fileURLWithPath: "/tmp/a.m4a"))
+
+        #expect(pasteboard.string(forType: .string) == "original")
+        #expect(pasteboard.string(forType: .fileURL) == nil)
+    }
+
+    @Test("a failed keystroke during a file paste restores the clipboard and rethrows")
+    func fileKeystrokeFailureRestores() async {
+        pasteboard.clearContents()
+        pasteboard.setString("original", forType: .string)
+        let probe = KeystrokeProbe()
+        probe.error = .keystrokeFailed
+
+        await #expect(throws: PasteError.keystrokeFailed) {
+            try await makePaste(probe).paste(fileAt: URL(fileURLWithPath: "/tmp/a.m4a"))
+        }
+        #expect(pasteboard.string(forType: .string) == "original")
+    }
+
     @Test("a failed keystroke restores the clipboard and rethrows")
     func keystrokeFailureRestores() async {
         pasteboard.clearContents()

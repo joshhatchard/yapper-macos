@@ -1,4 +1,5 @@
-/// Input Monitoring (listen-event) permission, required for the fn + Shift event tap.
+/// Input Monitoring (listen-event) permission, required for any push-to-talk key event tap.
+/// A filtering tap (one that swallows the shortcut's keys) additionally needs Accessibility.
 @MainActor
 protocol InputMonitoringAuthorizing: AnyObject {
     /// Current status. Never prompts.

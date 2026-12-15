@@ -10,6 +10,7 @@ struct DictationCoordinatorTests {
     let transcriber = FakeTranscriber()
     let inserter = FakeTextInserter()
     let formatter = FakeFormatter()
+    let exporter = FakeAudioExporter()
 
     func makeCoordinator(mode: TranscriptMode = .standard) -> DictationCoordinator {
         let coordinator = DictationCoordinator(
@@ -17,6 +18,7 @@ struct DictationCoordinatorTests {
             transcriber: transcriber,
             textInserter: inserter,
             formatter: formatter,
+            audioExporter: exporter,
             locale: Locale(identifier: "en_US")
         )
         coordinator.mode = mode

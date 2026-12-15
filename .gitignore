@@ -12,5 +12,8 @@ build/
 .build/
 .swiftpm/
 
+# Release output (make dmg)
+dist/
+
 # Local code-signing identity (see Config/Signing.xcconfig)
 Config/Signing.local.xcconfig

@@ -1,23 +1,53 @@
+import Carbon.HIToolbox
+
 @testable import Yapper
 
-/// Stands in for the Core Graphics event tap. Tests deliver tap events with `send(_:)` / `modifiers(...)`.
-@MainActor
-final class FakeModifierTap: ModifierEventTapping {
-    var startError: ShortcutError?
-    var reenableSucceeds = true
-    /// What `currentModifiers()` reports (the real keyboard state). `modifiers(...)` keeps it in sync.
-    var current = ModifierSnapshot(function: false, shift: false)
+/// Virtual key codes used across the shortcut tests.
+extension KeyCode {
+    static let a = KeyCode(kVK_ANSI_A)
+    static let s = KeyCode(kVK_ANSI_S)
+    static let j = KeyCode(kVK_ANSI_J)
+    static let k = KeyCode(kVK_ANSI_K)
+    static let n = KeyCode(kVK_ANSI_N)
+    static let space = KeyCode(kVK_Space)
+    static let f5 = KeyCode(kVK_F5)
+    static let leftArrow = KeyCode(kVK_LeftArrow)
+}
 
-    private(set) var startCount = 0
+/// Stands in for the Core Graphics event tap. Tests deliver tap events with `hold`, `press`, `release`
+/// and `send`, which return what happens to the event (nil when no handler is installed). Like the real tap,
+/// a listen-only tap passes every event whatever the handler decides.
+@MainActor
+final class FakeKeyTap: KeyEventTapping {
+    /// Refuses every start.
+    var startError: ShortcutError?
+    /// Refuses only filtering taps, like macOS without Accessibility.
+    var refusesFiltering = false
+    var reenableSucceeds = true
+    /// The real keyboard state, reported by `currentKeys(among:)`. The helpers below keep it in sync.
+    var current = KeyChord.none
+
+    /// Every successfully installed tap's mode, in order.
+    private(set) var startedModes: [KeyTapMode] = []
+    private(set) var startAttempts = 0
     private(set) var stopCount = 0
     private(set) var reenableCount = 0
     private(set) var isInstalled = false
+    /// The keys passed to each `currentKeys(among:)` query.
+    private(set) var queriedKeys: [Set<KeyCode>] = []
     /// Kept after `stop()` so tests can simulate a late OS callback.
-    private(set) var handler: (@MainActor (ModifierTapEvent) -> Void)?
+    private(set) var handler: (@MainActor (KeyTapEvent) -> KeyDisposition)?
 
-    func start(onEvent: @escaping @MainActor (ModifierTapEvent) -> Void) throws(ShortcutError) {
-        startCount += 1
+    var startCount: Int { startedModes.count }
+    var mode: KeyTapMode? { isInstalled ? startedModes.last : nil }
+
+    func start(
+        mode: KeyTapMode, onEvent: @escaping @MainActor (KeyTapEvent) -> KeyDisposition
+    ) throws(ShortcutError) {
+        startAttempts += 1
         if let startError { throw startError }
+        if mode == .filtering, refusesFiltering { throw .eventTapUnavailable }
+        startedModes.append(mode)
         isInstalled = true
         handler = onEvent
     }
@@ -27,21 +57,44 @@ final class FakeModifierTap: ModifierEventTapping {
         return reenableSucceeds
     }
 
-    func currentModifiers() -> ModifierSnapshot { current }
+    func currentKeys(among keys: Set<KeyCode>) -> KeyChord {
+        queriedKeys.append(keys)
+        return KeyChord(modifiers: current.modifiers, keys: current.keys.intersection(keys))
+    }
 
     func stop() {
         stopCount += 1
         isInstalled = false
     }
 
-    func send(_ event: ModifierTapEvent) {
-        handler?(event)
+    @discardableResult
+    func send(_ event: KeyTapEvent) -> KeyDisposition? {
+        guard let disposition = handler?(event) else { return nil }
+        return mode == .listenOnly ? .pass : disposition
     }
 
-    /// A flagsChanged event with this fn/shift state.
-    func modifiers(function: Bool, shift: Bool) {
-        current = ModifierSnapshot(function: function, shift: shift)
-        send(.modifiersChanged(current))
+    /// A flagsChanged event in which exactly `modifiers` are down.
+    @discardableResult
+    func hold(_ modifiers: Set<ModifierKey>) -> KeyDisposition? {
+        current.modifiers = modifiers
+        return send(.key(.modifiersChanged(modifiers)))
+    }
+
+    @discardableResult
+    func press(_ key: KeyCode) -> KeyDisposition? {
+        current.keys.insert(key)
+        return send(.key(.keyDown(key)))
+    }
+
+    @discardableResult
+    func repeatKey(_ key: KeyCode) -> KeyDisposition? {
+        send(.key(.keyRepeat(key)))
+    }
+
+    @discardableResult
+    func release(_ key: KeyCode) -> KeyDisposition? {
+        current.keys.remove(key)
+        return send(.key(.keyUp(key)))
     }
 }
 
@@ -61,11 +114,16 @@ final class FakeInputMonitoringAuthorization: InputMonitoringAuthorizing {
     }
 }
 
-/// Collects events and failures emitted by a monitor.
+/// Collects events, failures and capture inputs emitted by a monitor.
 @MainActor
 final class ShortcutEventRecorder {
     private(set) var events: [ShortcutEvent] = []
     private(set) var failures: [ShortcutError] = []
+    private(set) var captured: [CaptureInput] = []
+
+    func recordCapture(_ input: CaptureInput) {
+        captured.append(input)
+    }
 
     func record(_ event: ShortcutEvent) {
         events.append(event)
