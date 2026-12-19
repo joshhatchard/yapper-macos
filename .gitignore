@@ -17,3 +17,10 @@ dist/
 
 # Local code-signing identity (see Config/Signing.xcconfig)
 Config/Signing.local.xcconfig
+
+# Signing material and local tooling state
+*.p12
+*.cer
+*.mobileprovision
+.env
+.claude/

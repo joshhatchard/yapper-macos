@@ -2,9 +2,11 @@
 
 # Yapper
 
-Push-to-talk dictation for macOS that runs entirely on your Mac.
+Push-to-talk dictation for macOS that runs entirely on your Mac. A native menu bar app, Swift 6, no third-party dependencies, MIT licensed.
 
 Hold **fn (Globe) + Shift** (or any key combination you choose), speak, let go, and your words are typed into whatever text field you're focused on: Notes, Mail, Slack, a browser, or an AI chat box. Speech recognition and formatting both run on-device. Your audio and text are never uploaded.
+
+Yapper needs macOS 26 on Apple silicon. There is no notarised build yet, so for now you build it from source with `make run` (see [Build and run](#build-and-run)).
 
 ## Features
 
@@ -23,12 +25,14 @@ Hold **fn (Globe) + Shift** (or any key combination you choose), speak, let go, 
 ## Requirements
 
 - macOS 26 or later on Apple silicon
-- Xcode 26 or later to build
+- Xcode 27 or later to build
 - For **AI** and **Notes** modes, Apple Intelligence turned on (System Settings › Apple Intelligence & Siri). Siri itself can stay off. Without Apple Intelligence these modes insert the plain transcript.
 
 ## Install
 
-1. Download `Yapper-<version>.dmg` and open it.
+You need a `Yapper-<version>.dmg`, either one you built with `make dmg` or one attached to a release if the repo has any.
+
+1. Open the dmg.
 2. Drag **Yapper** onto the **Applications** shortcut, then eject the disk image.
 3. Open Yapper from Applications. It lives in the menu bar (no Dock icon).
 4. Grant the permissions from the menu, one button each: **Microphone**, **Speech Recognition**, **Accessibility** and **Input Monitoring** (see [Permissions](#permissions)). Then download the on-device speech model from the same menu.
@@ -38,7 +42,7 @@ A build that isn't notarised (ad-hoc or Apple Development signed) is blocked by 
 ## Build and run
 
 ```sh
-git clone git@github.com:joshhatchard/yapper-macos.git
+git clone https://github.com/joshhatchard/yapper-macos.git
 cd yapper-macos
 make run
 ```
@@ -139,7 +143,7 @@ Every platform API sits behind a small protocol, so the coordinator and adapters
 
 ## Logo and icons
 
-The mark is four sound bars settling into a text cursor (brand kit direction 02, "Wave to cursor"). Sources live in `Design/Icon/`: `ink-icon.svg` (app icon), `simplified-icon.svg` (two bars + cursor, used for the 16 and 32 pt slots) and `menubar-*.svg` (menu bar states). The checked-in PNGs in `Yapper/Assets.xcassets` are generated from them. After editing an SVG, regenerate from the repo root:
+The mark is four sound bars settling into a text cursor. Sources live in `Design/Icon/`: `ink-icon.svg` (app icon), `simplified-icon.svg` (two bars + cursor, used for the 16 and 32 pt slots) and `menubar-*.svg` (menu bar states). The checked-in PNGs in `Yapper/Assets.xcassets` are generated from them. After editing an SVG, regenerate from the repo root:
 
 ```sh
 swift Design/Icon/generate.swift                    # rewrites AppIcon, MenuBarIdle and MenuBarListening PNGs
